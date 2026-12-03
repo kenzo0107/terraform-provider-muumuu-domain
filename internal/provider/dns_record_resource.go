@@ -187,6 +187,12 @@ func (r *dnsRecordResource) Read(ctx context.Context, req resource.ReadRequest, 
 		)
 		return
 	}
+	if o.ID != recordID {
+		resp.Diagnostics.AddWarning(
+			"DNS record ID changed outside Terraform",
+			fmt.Sprintf("Record %d (fqdn: %s, type: %s) was not found; adopted record %d with the same value.", recordID, state.FQDN.ValueString(), state.Type.ValueString(), o.ID),
+		)
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, newDNSRecordResourceModel(domainID, o, state))...)
 }
@@ -268,6 +274,7 @@ func (r *dnsRecordResource) findDNSRecord(ctx context.Context, domainID string, 
 		FQDN:        state.FQDN.ValueString(),
 		Type:        state.Type.ValueString(),
 	}
+	var sameValue []muumuu.DNSRecord
 	for {
 		out, err := r.client.GetDNSRecords(ctx, domainID, input)
 		if err != nil {
@@ -277,11 +284,24 @@ func (r *dnsRecordResource) findDNSRecord(ctx context.Context, domainID string, 
 			if out.DNSRecords[i].ID == recordID {
 				return &out.DNSRecords[i], nil
 			}
+			if !state.Value.IsNull() && dnsRecordValueEqual(state.Type.ValueString(), state.Value.ValueString(), out.DNSRecords[i].Value) {
+				sameValue = append(sameValue, out.DNSRecords[i])
+			}
 		}
 		if !out.Meta.HasNext() || len(out.DNSRecords) == 0 {
-			return nil, &muumuu.Error{StatusCode: http.StatusNotFound, Code: muumuu.ErrorCodeNotFound}
+			break
 		}
 		input.Page++
+	}
+
+	// Why not treat a missing ID as deleted: Muumuu can assign new IDs to records that still exist, and recreating them would duplicate the records.
+	switch len(sameValue) {
+	case 0:
+		return nil, &muumuu.Error{StatusCode: http.StatusNotFound, Code: muumuu.ErrorCodeNotFound}
+	case 1:
+		return &sameValue[0], nil
+	default:
+		return nil, fmt.Errorf("record %d is gone and %d records share its fqdn, type and value; import the intended one with terraform import", recordID, len(sameValue))
 	}
 }
 
@@ -291,7 +311,7 @@ func newDNSRecordResourceModel(domainID string, o *muumuu.DNSRecord, prior dnsRe
 		DomainID: types.StringValue(domainID),
 		FQDN:     types.StringValue(normalizeFQDN(o.FQDN)),
 		Type:     types.StringValue(o.Type),
-		Value:    dnsValue(prior.Value, o.Value),
+		Value:    dnsValue(o.Type, prior.Value, o.Value),
 		TTL:      types.Int64Value(int64(o.TTL)),
 		Priority: intPtrToInt64(o.Priority),
 	}

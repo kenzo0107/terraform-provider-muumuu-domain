@@ -8,6 +8,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	muumuu "github.com/kenzo0107/muumuu-domain"
 )
 
 func normalizeFQDN(s string) string {
@@ -26,8 +27,33 @@ func dnsValueEqual(a, b string) bool {
 	return strings.TrimSuffix(a, ".") == strings.TrimSuffix(b, ".")
 }
 
-func dnsValue(prior types.String, actual string) types.String {
-	if !prior.IsNull() && !prior.IsUnknown() && dnsValueEqual(prior.ValueString(), actual) {
+var (
+	txtQuotedStrings = regexp.MustCompile(`^"(?:[^"\\]|\\.)*"(?:\s+"(?:[^"\\]|\\.)*")*$`)
+	txtQuotedString  = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
+)
+
+func txtContent(s string) string {
+	s = strings.TrimSpace(s)
+	if !txtQuotedStrings.MatchString(s) {
+		return s
+	}
+	var b strings.Builder
+	for _, m := range txtQuotedString.FindAllStringSubmatch(s, -1) {
+		b.WriteString(m[1])
+	}
+	return b.String()
+}
+
+// Why not dnsValueEqual for TXT: `"a" "b"` and `ab` are served as the same TXT data, so either form must identify the record and keep the configured form.
+func dnsRecordValueEqual(recordType, a, b string) bool {
+	if recordType == muumuu.DNSRecordTypeTXT {
+		return txtContent(a) == txtContent(b)
+	}
+	return dnsValueEqual(a, b)
+}
+
+func dnsValue(recordType string, prior types.String, actual string) types.String {
+	if !prior.IsNull() && !prior.IsUnknown() && dnsRecordValueEqual(recordType, prior.ValueString(), actual) {
 		return prior
 	}
 	return types.StringValue(actual)

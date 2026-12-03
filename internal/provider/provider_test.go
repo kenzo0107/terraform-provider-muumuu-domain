@@ -85,6 +85,26 @@ func (f *fakeAPI) deleteAllRecords() {
 	f.records = map[int64]*fakeRecord{}
 }
 
+func (f *fakeAPI) reassignRecordIDs() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	reassigned := map[int64]*fakeRecord{}
+	for _, rec := range f.records {
+		f.nextID++
+		rec.ID = f.nextID
+		reassigned[rec.ID] = rec
+	}
+	f.records = reassigned
+}
+
+func (f *fakeAPI) addRecord(rec fakeRecord) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	rec.ID = f.nextID
+	f.records[rec.ID] = &rec
+}
+
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
