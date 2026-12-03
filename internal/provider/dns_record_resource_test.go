@@ -135,6 +135,96 @@ func TestDNSRecordResource_RemovedOutsideTerraformIsRecreated(t *testing.T) {
 	})
 }
 
+func TestDNSRecordResource_ReassignedIDIsAdoptedWithoutRecreating(t *testing.T) {
+	api := newFakeAPI(t)
+	name := "muumuu_dns_record.test"
+	config := testDNSRecordConfig(fakeDomainID, "example.com", "TXT", "v=spf1 -all", "")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check:  resource.TestCheckResourceAttr(name, "id", "101"),
+			},
+			{
+				PreConfig: api.reassignRecordIDs,
+				Config:    config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.TestCheckResourceAttr(name, "id", "102"),
+			},
+		},
+	})
+}
+
+func TestDNSRecordResource_ReassignedTXTIsAdoptedRegardlessOfQuoting(t *testing.T) {
+	api := newFakeAPI(t)
+	name := "muumuu_dns_record.test"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: testDNSRecordConfig(fakeDomainID, "example.com", "TXT", `"v=DKIM1; " "p=abc"`, "")},
+			{
+				PreConfig: func() {
+					api.deleteAllRecords()
+					api.addRecord(fakeRecord{FQDN: "example.com.", Type: "TXT", Value: "v=DKIM1; p=abc", TTL: 3600})
+				},
+				Config: testDNSRecordConfig(fakeDomainID, "example.com", "TXT", `"v=DKIM1; " "p=abc"`, ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.TestCheckResourceAttr(name, "id", "102"),
+			},
+		},
+	})
+}
+
+func TestDNSRecordResource_ReassignedIDWithDifferentValueIsRecreated(t *testing.T) {
+	api := newFakeAPI(t)
+	name := "muumuu_dns_record.test"
+	config := testDNSRecordConfig(fakeDomainID, "example.com", "TXT", "v=spf1 -all", "")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config},
+			{
+				PreConfig: func() {
+					api.deleteAllRecords()
+					api.addRecord(fakeRecord{FQDN: "example.com.", Type: "TXT", Value: "google-site-verification=abc", TTL: 3600})
+				},
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(name, plancheck.ResourceActionCreate)},
+				},
+			},
+		},
+	})
+}
+
+func TestDNSRecordResource_ReassignedIDWithAmbiguousMatchesFails(t *testing.T) {
+	api := newFakeAPI(t)
+	config := testDNSRecordConfig(fakeDomainID, "example.com", "TXT", "v=spf1 -all", "")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config},
+			{
+				PreConfig: func() {
+					api.reassignRecordIDs()
+					api.addRecord(fakeRecord{FQDN: "example.com.", Type: "TXT", Value: "v=spf1 -all", TTL: 3600})
+				},
+				Config:      config,
+				ExpectError: regexp.MustCompile(`share its fqdn, type and value`),
+			},
+		},
+	})
+}
+
 func TestDNSRecordResource_RefreshListsOnlyMatchingFQDNAndType(t *testing.T) {
 	api := newFakeAPI(t)
 	config := testDNSRecordConfig(fakeDomainID, "www.example.com", "A", "192.0.2.1", "")
